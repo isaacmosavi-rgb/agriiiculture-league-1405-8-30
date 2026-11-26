@@ -1232,6 +1232,46 @@ function initQuizBank() {
   ];
 }
 
+// فهرست مجاز از اسامی واقعی هنرجویان همین هفته ساخته می‌شود.
+// محدودیت تلاش در این نسخه در مرورگر هر دستگاه نگهداری می‌شود.
+const QUIZ_MAX_ATTEMPTS = 2;
+const QUIZ_ATTEMPT_PREFIX = 'agriLeague_quiz_week6_attempts_';
+function normalizeStudentName(value) {
+  return String(value || '')
+    .replace(/[ي]/g, 'ی').replace(/[ك]/g, 'ک')
+    .replace(/[\u200c\u200f\u200e]/g, ' ')
+    .replace(/\s+/g, ' ').trim();
+}
+function findRegisteredStudent(value) {
+  const wanted = normalizeStudentName(value);
+  if (!wanted) return null;
+  return CURRENT.list.find(s => normalizeStudentName(s.name) === wanted) || null;
+}
+function attemptStorageKey(studentName) {
+  return QUIZ_ATTEMPT_PREFIX + encodeURIComponent(normalizeStudentName(studentName));
+}
+function getQuizAttempts(studentName) {
+  try { return Math.max(0, Math.min(999, parseInt(localStorage.getItem(attemptStorageKey(studentName)) || '0', 10) || 0)); }
+  catch (e) { return 0; }
+}
+function setQuizAttempts(studentName, count) {
+  try { localStorage.setItem(attemptStorageKey(studentName), String(count)); return true; }
+  catch (e) { return false; }
+}
+function updateQuizAttemptHint() {
+  const input = document.getElementById('quizName');
+  const hint = document.getElementById('quizEntryHint');
+  if (!input || !hint) return;
+  const student = findRegisteredStudent(input.value);
+  if (!student) {
+    hint.textContent = '🔒 فقط نام دقیق هنرجویان ثبت‌شده در فهرست کلاس پذیرفته می‌شود.';
+    hint.style.color = '#9b6b16';
+    return;
+  }
+  const left = QUIZ_MAX_ATTEMPTS - getQuizAttempts(student.name);
+  hint.textContent = left > 0 ? `✅ ${student.name}؛ ${fa(left)} نوبت شرکت باقی مانده است.` : '⛔ سهمیه دو نوبت شرکت شما تکمیل شده است.';
+  hint.style.color = left > 0 ? '#218447' : '#c0392b';
+}
 function openQuiz() {
   const modal = document.getElementById('quizModal');
   modal.classList.add('open');
@@ -1240,7 +1280,8 @@ function openQuiz() {
       <div class="qw-icon">🌾</div>
       <h4>چالش هفته ۶ — سم‌پاشی مکانیزه (۲)</h4>
       <p>۲۰ سوال از صفحات ۴۱ تا ۵۱<br>سختی مرحله‌ای ۲ تا ۶ (۲ سوال مفهومی پایانی)</p>
-      <input type="text" id="quizName" placeholder="نام و نام خانوادگی خود را وارد کنید..." />
+      <input type="text" id="quizName" autocomplete="name" placeholder="نام و نام خانوادگی دقیق خود را وارد کنید..." oninput="updateQuizAttemptHint()" onblur="updateQuizAttemptHint()" />
+      <p id="quizEntryHint" style="font-size:.82rem;font-weight:800;margin:8px 0 12px">🔒 فقط هنرجویان ثبت‌شده در فهرست کلاس مجاز به ورود هستند.</p>
       <button class="qw-start" onclick="startQuiz()">شروع چالش</button>
       <button class="qw-secondary" onclick="closeQuiz()">انصراف</button>
     </div>
@@ -1257,7 +1298,25 @@ function shuffleArray(arr) {
 }
 
 function startQuiz() {
-  userName = document.getElementById('quizName').value.trim() || 'هنرجوی ناشناس';
+  const enteredName = document.getElementById('quizName')?.value || '';
+  const registeredStudent = findRegisteredStudent(enteredName);
+  if (!registeredStudent) {
+    const hint = document.getElementById('quizEntryHint');
+    if (hint) { hint.textContent = '⛔ این نام در فهرست هنرجویان وجود ندارد. نام و نام خانوادگی را دقیقاً مطابق فهرست وارد کنید.'; hint.style.color = '#c0392b'; }
+    document.getElementById('quizName')?.focus();
+    return;
+  }
+  userName = registeredStudent.name;
+  const usedAttempts = getQuizAttempts(userName);
+  if (usedAttempts >= QUIZ_MAX_ATTEMPTS) {
+    const hint = document.getElementById('quizEntryHint');
+    if (hint) { hint.textContent = '⛔ هر هنرجو فقط دو بار مجاز به شرکت است و سهمیه شما تکمیل شده است.'; hint.style.color = '#c0392b'; }
+    return;
+  }
+  if (!setQuizAttempts(userName, usedAttempts + 1)) {
+    alert('ذخیره سهمیه شرکت در این مرورگر امکان‌پذیر نیست. لطفاً تنظیمات مرورگر را بررسی کنید.');
+    return;
+  }
   
   const l2 = QUIZ_BANK.filter(q => q.level === 2);
   const l3 = QUIZ_BANK.filter(q => q.level === 3);
@@ -1537,6 +1596,44 @@ function showFeedback(isOk, msg) {
   fb.appendChild(btn);
 }
 
+function buildQuizShareText() {
+  const totalQ = currentQuiz.length;
+  const maxScore = currentQuiz.reduce((a, q) => a + q.level * 2, 0);
+  const percent = maxScore ? Math.round(score / maxScore * 100) : 0;
+  const used = getQuizAttempts(userName);
+  const left = Math.max(0, QUIZ_MAX_ATTEMPTS - used);
+  return `🏆 کارنامه چالش لیگ ماشین‌های کشاورزی — هفته ۶\n` +
+    `👤 هنرجو: ${userName}\n` +
+    `🎯 امتیاز: ${score} از ${maxScore}\n` +
+    `📊 درصد موفقیت: ${percent}٪\n` +
+    `📝 تعداد سوالات: ${totalQ}\n` +
+    `🔁 نوبت باقی‌مانده: ${left} از ${QUIZ_MAX_ATTEMPTS}\n` +
+    `🌾 لیگ هنرجویان ماشین‌های کشاورزی`;
+}
+async function shareQuizResult() {
+  const text = buildQuizShareText();
+  if (navigator.share) {
+    try { await navigator.share({ title: 'کارنامه چالش لیگ ماشین‌های کشاورزی', text }); return; }
+    catch (err) { if (err && err.name === 'AbortError') return; }
+  }
+  await copyQuizResult();
+  alert('متن کارنامه کپی شد؛ اکنون می‌توانید آن را در ایتا یا پیام‌رسان دلخواه جای‌گذاری و ارسال کنید.');
+}
+async function copyQuizResult() {
+  const text = buildQuizShareText();
+  try {
+    if (navigator.clipboard && window.isSecureContext) await navigator.clipboard.writeText(text);
+    else {
+      const area = document.createElement('textarea'); area.value = text;
+      area.style.position = 'fixed'; area.style.opacity = '0'; document.body.appendChild(area);
+      area.select(); document.execCommand('copy'); area.remove();
+    }
+    alert('کارنامه کپی شد؛ آن را در پیام‌رسان موردنظر جای‌گذاری کنید.');
+  } catch (e) {
+    prompt('متن کارنامه را کپی کنید:', text);
+  }
+}
+
 function showResult() {
   const body = document.getElementById('quizBody');
   const totalQ = currentQuiz.length;
@@ -1563,7 +1660,12 @@ function showResult() {
         <div class="qse-row"><span>سوالات سطح ۵:</span><b>${stageScores[5]}</b></div>
         <div class="qse-row"><span>سوالات سطح ۶:</span><b>${stageScores[6]}</b></div>
       </div>
-      <button class="qw-start" onclick="closeQuiz()">بستن</button>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:16px">
+        <button class="qw-start" onclick="shareQuizResult()">📤 ارسال کارنامه</button>
+        <button class="qw-secondary" onclick="copyQuizResult()">📋 کپی کارنامه</button>
+      </div>
+      <button class="qw-secondary" style="width:100%;margin-top:10px" onclick="closeQuiz()">بستن</button>
+      <p style="font-size:.72rem;color:#64806d;margin-top:10px">برای ارسال به ایتا و سایر پیام‌رسان‌ها، گزینه ارسال را بزنید و برنامه موردنظر را از فهرست اشتراک‌گذاری گوشی انتخاب کنید.</p>
     </div>
   `;
 }
